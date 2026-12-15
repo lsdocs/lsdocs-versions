@@ -3,7 +3,7 @@
 
 use lsdocs_plugin_sdk::Setup;
 use lsdocs_plugin_sdk::config;
-use lsdocs_plugin_sdk::protocol::VersionRequest;
+use lsdocs_plugin_sdk::protocol::{ProjectInfo, VersionRequest};
 use serde::Deserialize;
 
 /// `.config/lsdocs/<name>/settings.toml`.
@@ -35,11 +35,18 @@ pub fn effective(settings: Settings, request: Option<&VersionRequest>) -> Settin
 /// version request.
 pub fn from_setup(setup: &Setup) -> Result<Settings, String> {
     let file = config::recommended(&setup.params.config, "settings.toml");
-    let settings = config::parse::<Settings>(&setup.settings, &file)?;
-    Ok(effective(
-        settings,
-        setup.params.project.versioning.as_ref(),
-    ))
+    resolve(&setup.settings, &setup.params.project, &file)
+}
+
+/// The settings `settings` (as read from `file`) under the project's
+/// version request.
+pub fn resolve(
+    settings: &serde_json::Value,
+    project: &ProjectInfo,
+    file: &str,
+) -> Result<Settings, String> {
+    let settings = config::parse::<Settings>(settings, file)?;
+    Ok(effective(settings, project.versioning.as_ref()))
 }
 
 /// Why `value` cannot be one folder name, if it cannot.
@@ -60,7 +67,12 @@ fn segment_problem(value: &str) -> Option<&'static str> {
 /// The project's version (`[project] version`), checked as one folder
 /// name: it is this plugin's output prefix.
 pub fn version(setup: &Setup) -> Result<String, String> {
-    let Some(version) = &setup.params.project.version else {
+    version_of(&setup.params.project)
+}
+
+/// [`version`], from the project info.
+pub fn version_of(project: &ProjectInfo) -> Result<String, String> {
+    let Some(version) = &project.version else {
         return Err(
             "the versions plugin needs `[project] version` (or `lsdocs build version VERSION`)"
                 .into(),

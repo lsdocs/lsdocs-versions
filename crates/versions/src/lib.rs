@@ -8,8 +8,11 @@
 //! a root `index.html` redirecting to it. Other plugins (a theme's version
 //! picker) read the `versions` collection.
 
+use lsdocs_plugin_sdk::hooks::{Hook, Priority};
+use lsdocs_plugin_sdk::protocol::Stage;
 use lsdocs_plugin_sdk::{Plugin, config};
 
+pub mod list;
 pub mod settings;
 
 /// The plugin.
@@ -22,6 +25,12 @@ pub fn plugin() -> Plugin {
             settings::check_aliases(&version, &settings::from_setup(setup)?.aliases)?;
             Ok(Some(version))
         })
+        .hook(
+            Hook::project("collect", Stage::Generate)
+                .priority(Priority::FIRST)
+                .writes(&list::VERSIONS),
+            list::Collect,
+        )
 }
 
 #[cfg(test)]
