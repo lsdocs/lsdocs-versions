@@ -49,4 +49,4 @@ shows them. `nur ci` runs what CI runs: run it before committing. Tools:
 
 | Path | What |
 |---|---|
-| `crates/versions` | The `versions` plugin: `src/lib.rs` (the plugin and its hooks). |
+| `crates/versions` | The `versions` plugin: `src/lib.rs` (the plugin), `src/settings.rs` (settings, the version request, folder-name checks), `src/list.rs` (`versions.json`, the `versions` collection, the `collect` hook), `src/outside.rs` (alias and default redirects, the `files` hook). |

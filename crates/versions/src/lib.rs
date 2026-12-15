@@ -10,9 +10,10 @@
 
 use lsdocs_plugin_sdk::hooks::{Hook, Priority};
 use lsdocs_plugin_sdk::protocol::Stage;
-use lsdocs_plugin_sdk::{Plugin, config};
+use lsdocs_plugin_sdk::{FILES, PAGES, Plugin, config};
 
 pub mod list;
+pub mod outside;
 pub mod settings;
 
 /// The plugin.
@@ -30,6 +31,12 @@ pub fn plugin() -> Plugin {
                 .priority(Priority::FIRST)
                 .writes(&list::VERSIONS),
             list::Collect,
+        )
+        .hook(
+            Hook::project("files", Stage::Index)
+                .reads(&PAGES)
+                .writes(&FILES),
+            outside::Files,
         )
 }
 
@@ -69,6 +76,26 @@ mod tests {
             plugin.capabilities_for(&setup).output_prefix.as_deref(),
             Some("2.1")
         );
+    }
+
+    #[test]
+    fn declares_collect_first_and_files_after_render() {
+        let plugin = plugin();
+        let setup = plugin.setup(&params("hooks", "2.1", None)).unwrap();
+        let hooks = serde_json::to_value(plugin.capabilities_for(&setup).hooks).unwrap();
+        let ids: Vec<_> = hooks
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["id"].clone())
+            .collect();
+        assert_eq!(
+            ids,
+            [serde_json::json!("collect"), serde_json::json!("files")]
+        );
+        assert_eq!(hooks[0]["stage"], "generate");
+        assert_eq!(hooks[0]["priority"], 100);
+        assert_eq!(hooks[1]["stage"], "index");
     }
 
     #[test]

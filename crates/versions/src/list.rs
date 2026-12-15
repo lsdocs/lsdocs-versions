@@ -136,15 +136,21 @@ pub struct ListedVersion {
 
 /// What this build makes of the list: the version, the settings in
 /// effect, and the list after it. Notes the list file as a dependency.
-pub(crate) struct Built {
+pub struct Built {
+    /// The version being built.
     pub version: String,
+    /// The settings in effect (under the version request).
     pub settings: settings::Settings,
+    /// The version's label (its title setting, or the version).
     pub title: String,
+    /// The folder the version folders sit in.
+    pub outer: PathBuf,
+    /// The list after this build.
     pub list: Vec<VersionEntry>,
 }
 
 /// Reads the list next to this build's folder and applies this build.
-pub(crate) fn built(ctx: &Context, depends_on: impl FnOnce(String)) -> PluginResult<Built> {
+pub fn built(ctx: &Context, depends_on: impl FnOnce(String)) -> PluginResult<Built> {
     let version = settings::version_of(ctx.project()).map_err(PluginError::new)?;
     let settings = settings::resolve(ctx.settings(), ctx.project(), "settings.toml")
         .map_err(PluginError::new)?;
@@ -162,6 +168,7 @@ pub(crate) fn built(ctx: &Context, depends_on: impl FnOnce(String)) -> PluginRes
         version,
         settings,
         title,
+        outer,
         list,
     })
 }
