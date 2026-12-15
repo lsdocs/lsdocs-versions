@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/*",
+]
+
+[workspace.package]
+edition = "2024"
+# The base MSRV; crates needing more set their own (`nur msrv` checks
+# each crate on its own).
+rust-version = "1.89"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/lsdocs/lsdocs-versions"
+
+[workspace.dependencies]
+lsdocs-plugin-sdk = { git = "https://github.com/lsdocs/lsdocs-plugin-sdk", branch = "claude/jolly-volta-m2t89x", version = "0.1.0" }
+
+# Third-party crates.
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", default-features = false }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+# Library and binary code returns errors instead of panicking. Tests opt
+# out with `#![allow(clippy::unwrap_used, ...)]` at the top of the module.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

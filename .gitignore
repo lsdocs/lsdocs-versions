@@ -1,0 +1,4 @@
+/target/
+# Local `[patch]` entries written by `nur link` (never committed).
+/.cargo/config.toml
+.lsdocs-cache/
