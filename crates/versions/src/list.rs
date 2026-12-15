@@ -84,6 +84,26 @@ pub fn update(
     list
 }
 
+/// Checks that no alias of `version` is the folder of another version in
+/// `list`.
+pub fn check_alias_folders(
+    list: &[VersionEntry],
+    version: &str,
+    aliases: &[String],
+) -> Result<(), String> {
+    for alias in aliases {
+        if list
+            .iter()
+            .any(|e| e.version == *alias && e.version != version)
+        {
+            return Err(format!(
+                "the alias `{alias}` is the folder of another version"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The folder (absolute) that the version folders sit in: the output
 /// directory, under the segments of the output prefix before this
 /// plugin's own (`version`).
@@ -164,6 +184,7 @@ pub fn built(ctx: &Context, depends_on: impl FnOnce(String)) -> PluginResult<Bui
         &title,
         &settings.aliases,
     );
+    check_alias_folders(&list, &version, &settings.aliases).map_err(PluginError::new)?;
     Ok(Built {
         version,
         settings,
@@ -321,6 +342,13 @@ mod tests {
         assert_eq!(outer_of(&out, Some("2.1/fr"), "2.1"), out);
         assert_eq!(outer_of(&out, Some("2.1"), "2.1"), out);
         assert_eq!(outer_of(&out, None, "2.1"), out);
+    }
+
+    #[test]
+    fn an_alias_may_not_name_another_version() {
+        let list = vec![entry("2.1", &[]), entry("2.0", &[])];
+        assert!(check_alias_folders(&list, "2.1", &["2.0".into()]).is_err());
+        assert!(check_alias_folders(&list, "2.1", &["latest".into()]).is_ok());
     }
 
     #[tokio::test]

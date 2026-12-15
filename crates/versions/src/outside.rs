@@ -78,13 +78,7 @@ pub fn files_for(
     pages: &[String],
 ) -> Result<(Vec<FileEntry>, Vec<Diagnostic>), String> {
     let aliases = &built.settings.aliases;
-    for alias in aliases {
-        if built.list.iter().any(|e| e.version == *alias) {
-            return Err(format!(
-                "the alias `{alias}` is the folder of another version"
-            ));
-        }
-    }
+    crate::list::check_alias_folders(&built.list, &built.version, aliases)?;
     let mut files = vec![FileEntry::outside(
         LIST,
         FileContent::Bytes(to_json(&built.list).into_bytes()),
