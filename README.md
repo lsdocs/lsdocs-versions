@@ -44,9 +44,9 @@ The build of `2.1` writes:
 | Path | What |
 |---|---|
 | `2.1/` | The site. |
-| `versions.json` | Every version built into this output folder, newest first (mike's format; a rebuilt version keeps its place, extra fields such as mike's `properties` are kept). |
-| `latest/` | For each alias, a redirect page per HTML page, to the same page of `2.1/`. Rewritten on every build that has the alias: an earlier folder (or mike's symlink) there is removed first. |
-| `index.html` | With `default`, a redirect to `2.1/index.html`. |
+| `versions.json` | Every version built into this output folder, a new version first (mike's format; a rebuilt version keeps its place, extra fields such as mike's `properties` are kept). |
+| `latest/` | For each alias, a redirect page per HTML page, to the same page of `2.1/`. Rewritten on every build that has the alias: an earlier folder (or mike's symlink) there is removed first. A rebuild keeps the version's aliases; taking one away is a hand edit to `versions.json`. |
+| `index.html` | With `default`, a redirect to `2.1/index.html`. A rebuild of the version this file redirects to keeps it. |
 
 Other plugins read the `versions` collection: one entry
 `{version, title, aliases, list, versions}`, where `list` is the URL of
@@ -54,7 +54,9 @@ Other plugins read the `versions` collection: one entry
 `versions` the list after this build.
 
 The version and each alias must be one folder name (not empty, `.` or
-`..`, without `/`, `\` or `:`); an alias may not name a version.
+`..`, without `/`, `\` or `:`); an alias may not name a version, a
+version may not be another version's alias, and a version's folder may
+not be a symlink (mike's alias).
 
 ## Known limitations
 

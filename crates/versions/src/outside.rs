@@ -120,9 +120,9 @@ pub(crate) struct Files;
 
 impl RunProject for Files {
     async fn run(&self, out: &mut ProjectOutput, ctx: &Context) -> PluginResult<()> {
-        let mut dependency = None;
-        let built = built(ctx, |path| dependency = Some(path))?;
-        if let Some(path) = dependency {
+        let mut dependencies = Vec::new();
+        let built = built(ctx, |path| dependencies.push(path))?;
+        for path in dependencies {
             out.depends_on(path);
         }
         let pages: Vec<String> = ctx

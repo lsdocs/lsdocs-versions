@@ -52,8 +52,9 @@ pub fn to_json(list: &[VersionEntry]) -> String {
     text
 }
 
-/// `list` after building `version`: its entry updated in place (title,
-/// aliases), or inserted first; each of `aliases` taken off every other
+/// `list` after building `version`: its entry updated in place (its
+/// title; `aliases` added to the ones it has, which a build never takes
+/// away), or inserted first; each of `aliases` taken off every other
 /// entry.
 pub fn update(
     mut list: Vec<VersionEntry>,
@@ -69,7 +70,11 @@ pub fn update(
     match list.iter_mut().find(|e| e.version == version) {
         Some(entry) => {
             entry.title = title.to_owned();
-            entry.aliases = aliases.to_vec();
+            for alias in aliases {
+                if !entry.aliases.contains(alias) {
+                    entry.aliases.push(alias.clone());
+                }
+            }
         }
         None => list.insert(
             0,
@@ -102,6 +107,42 @@ pub fn check_alias_folders(
         }
     }
     Ok(())
+}
+
+/// Checks that `version` is no alias of another version in `list`: its
+/// folder is that alias's redirect folder (or mike's symlink).
+pub fn check_version_name(list: &[VersionEntry], version: &str) -> Result<(), String> {
+    match list
+        .iter()
+        .find(|e| e.version != version && e.aliases.iter().any(|a| a == version))
+    {
+        Some(other) => Err(format!(
+            "the version `{version}` is an alias of {}; a name may not be both",
+            other.version
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Checks that the folder of `version` in `outer` is no symlink (mike's
+/// alias): writing through it would change another version's files.
+pub fn check_version_folder(outer: &Path, version: &str) -> Result<(), String> {
+    let dir = outer.join(version);
+    match std::fs::symlink_metadata(&dir) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(format!(
+            "the folder of version `{version}` ({}) is a symlink, an alias; remove it to \
+             build a version there",
+            dir.display()
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Whether the `index.html` in `outer` is this plugin's redirect to
+/// `version`: then `version` is the default and stays so when rebuilt.
+pub fn was_default(outer: &Path, version: &str) -> bool {
+    std::fs::read_to_string(outer.join("index.html"))
+        .is_ok_and(|text| text == crate::outside::redirect_page(&format!("{version}/index.html")))
 }
 
 /// The folder (absolute) that the version folders sit in: the output
@@ -155,11 +196,13 @@ pub struct ListedVersion {
 }
 
 /// What this build makes of the list: the version, the settings in
-/// effect, and the list after it. Notes the list file as a dependency.
+/// effect, and the list after it. Notes the list file and the root
+/// `index.html` (the default) as dependencies.
 pub struct Built {
     /// The version being built.
     pub version: String,
-    /// The settings in effect (under the version request).
+    /// The settings in effect (under the version request), with the
+    /// aliases the version keeps and its default kept (see `was_default`).
     pub settings: settings::Settings,
     /// The version's label (its title setting, or the version).
     pub title: String,
@@ -170,20 +213,28 @@ pub struct Built {
 }
 
 /// Reads the list next to this build's folder and applies this build.
-pub fn built(ctx: &Context, depends_on: impl FnOnce(String)) -> PluginResult<Built> {
+pub fn built(ctx: &Context, mut depends_on: impl FnMut(String)) -> PluginResult<Built> {
     let version = settings::version_of(ctx.project()).map_err(PluginError::new)?;
-    let settings = settings::resolve(ctx.settings(), ctx.project(), "settings.toml")
+    let mut settings = settings::resolve(ctx.settings(), ctx.project(), "settings.toml")
         .map_err(PluginError::new)?;
     let outer = outer_dir(ctx, &version);
+    check_version_folder(&outer, &version).map_err(PluginError::new)?;
     let path = outer.join(LIST);
     depends_on(path.to_string_lossy().replace('\\', "/"));
-    let title = settings.title.clone().unwrap_or_else(|| version.clone());
-    let list = update(
-        read_list(&path).map_err(PluginError::new)?,
-        &version,
-        &title,
-        &settings.aliases,
+    depends_on(
+        outer
+            .join("index.html")
+            .to_string_lossy()
+            .replace('\\', "/"),
     );
+    let title = settings.title.clone().unwrap_or_else(|| version.clone());
+    let list = read_list(&path).map_err(PluginError::new)?;
+    check_version_name(&list, &version).map_err(PluginError::new)?;
+    let list = update(list, &version, &title, &settings.aliases);
+    if let Some(entry) = list.iter().find(|e| e.version == version) {
+        settings.aliases.clone_from(&entry.aliases);
+    }
+    settings.default = settings.default || was_default(&outer, &version);
     check_alias_folders(&list, &version, &settings.aliases).map_err(PluginError::new)?;
     Ok(Built {
         version,
@@ -199,9 +250,9 @@ pub(crate) struct Collect;
 
 impl RunProject for Collect {
     async fn run(&self, out: &mut ProjectOutput, ctx: &Context) -> PluginResult<()> {
-        let mut dependency = None;
-        let built = built(ctx, |path| dependency = Some(path))?;
-        if let Some(path) = dependency {
+        let mut dependencies = Vec::new();
+        let built = built(ctx, |path| dependencies.push(path))?;
+        for path in dependencies {
             out.depends_on(path);
         }
         out.add(
@@ -349,6 +400,57 @@ mod tests {
         let list = vec![entry("2.1", &[]), entry("2.0", &[])];
         assert!(check_alias_folders(&list, "2.1", &["2.0".into()]).is_err());
         assert!(check_alias_folders(&list, "2.1", &["latest".into()]).is_ok());
+    }
+
+    #[test]
+    fn a_rebuild_keeps_its_aliases() {
+        let list = vec![entry("2.1", &["latest"]), entry("2.0", &[])];
+        let list = update(list, "2.1", "2.1", &[]);
+        assert_eq!(versions(&list), [("2.1", vec!["latest"]), ("2.0", vec![])]);
+        let list = update(list, "2.1", "2.1", &["stable".into()]);
+        assert_eq!(
+            versions(&list),
+            [("2.1", vec!["latest", "stable"]), ("2.0", vec![])]
+        );
+    }
+
+    #[test]
+    fn a_version_may_not_be_another_versions_alias() {
+        let list = vec![entry("2.1", &["latest"])];
+        let error = check_version_name(&list, "latest").unwrap_err();
+        assert!(
+            error.contains("`latest`") && error.contains("2.1"),
+            "{error}"
+        );
+        assert!(check_version_name(&list, "2.2").is_ok());
+        assert!(check_version_name(&[entry("latest", &["latest"])], "latest").is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_version_folder_may_not_be_a_symlink() {
+        let outer = dir("symlink");
+        std::fs::create_dir_all(outer.join("2.1")).unwrap();
+        std::os::unix::fs::symlink(outer.join("2.1"), outer.join("latest")).unwrap();
+        let error = check_version_folder(&outer, "latest").unwrap_err();
+        assert!(error.contains("symlink"), "{error}");
+        assert!(check_version_folder(&outer, "2.1").is_ok());
+        assert!(check_version_folder(&outer, "2.2").is_ok());
+    }
+
+    #[test]
+    fn the_default_stays_with_its_version() {
+        let outer = dir("default");
+        assert!(!was_default(&outer, "2.1"));
+        std::fs::write(
+            outer.join("index.html"),
+            crate::outside::redirect_page("2.1/index.html"),
+        )
+        .unwrap();
+        assert!(was_default(&outer, "2.1"));
+        assert!(!was_default(&outer, "2.0"));
+        std::fs::write(outer.join("index.html"), "<p>hand made</p>").unwrap();
+        assert!(!was_default(&outer, "2.1"));
     }
 
     #[tokio::test]
