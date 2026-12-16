@@ -52,6 +52,53 @@ pub fn alias_target(alias_path: &str, version: &str) -> String {
     format!("{up}{version}/{rest}")
 }
 
+/// Whether `page` is a redirect page: this plugin's (`redirect_page`) or
+/// mike's (a `redirect` alias), both titled "Redirecting".
+fn is_redirect_page(page: &str) -> bool {
+    page.starts_with("<!DOCTYPE html>") && page.contains("<title>Redirecting</title>")
+}
+
+/// Checks that what is at `dir`, an alias folder about to be removed,
+/// holds nothing but redirect pages (or is mike's symlink, or nothing):
+/// anything else (a build the list does not mention, say) is not this
+/// plugin's to delete. The error names the first file that is not.
+pub fn check_alias_dir(dir: &Path) -> Result<(), String> {
+    fn walk(alias: &Path, dir: &Path) -> Result<(), String> {
+        let read_error = |e: std::io::Error| format!("cannot read {}: {e}", dir.display());
+        for entry in std::fs::read_dir(dir).map_err(read_error)? {
+            let path = entry.map_err(read_error)?.path();
+            let meta = std::fs::symlink_metadata(&path).map_err(read_error)?;
+            if meta.is_dir() {
+                walk(alias, &path)?;
+                continue;
+            }
+            let redirect = meta.is_file()
+                && path.extension().is_some_and(|e| e == "html")
+                && std::fs::read(&path)
+                    .is_ok_and(|bytes| is_redirect_page(&String::from_utf8_lossy(&bytes)));
+            if !redirect {
+                return Err(format!(
+                    "the alias folder {} holds {}, which is not a redirect page: \
+                     remove it by hand if it may go",
+                    alias.display(),
+                    path.display()
+                ));
+            }
+        }
+        Ok(())
+    }
+    match std::fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("cannot read {}: {e}", dir.display())),
+        Ok(meta) if meta.is_dir() => walk(dir, dir),
+        Ok(meta) if meta.is_symlink() => Ok(()),
+        Ok(_) => Err(format!(
+            "the alias folder {} is a file: remove it by hand if it may go",
+            dir.display()
+        )),
+    }
+}
+
 /// Removes what is at `dir`, an alias folder this plugin writes again: a
 /// symlink (mike's alias) is unlinked, never followed; a folder is
 /// deleted; nothing there is fine.
@@ -81,7 +128,7 @@ pub fn files_for(
     crate::list::check_alias_folders(&built.list, &built.version, aliases)?;
     let mut files = vec![FileEntry::outside(
         LIST,
-        FileContent::Bytes(to_json(&built.list).into_bytes()),
+        FileContent::Bytes(to_json(&built.list)?.into_bytes()),
     )];
     let mut diagnostics = Vec::new();
     for alias in aliases {
@@ -131,6 +178,10 @@ impl RunProject for Files {
             .map(|e| e.value.path.clone())
             .collect();
         let (files, diagnostics) = files_for(&built, &pages).map_err(PluginError::new)?;
+        // Every folder is checked before any is removed.
+        for alias in &built.settings.aliases {
+            check_alias_dir(&built.outer.join(alias)).map_err(PluginError::new)?;
+        }
         for alias in &built.settings.aliases {
             let dir = built.outer.join(alias);
             remove_alias_dir(&dir).map_err(|e| {
@@ -233,6 +284,43 @@ mod tests {
         remove_alias_dir(&root.join("stable")).unwrap();
         assert!(!root.join("stable").exists());
         remove_alias_dir(&root.join("nothing")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn only_redirect_pages_may_be_removed() {
+        let root =
+            std::env::temp_dir().join(format!("lsdocs-versions-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // Nothing there, or redirect pages (this plugin's, mike's).
+        check_alias_dir(&root.join("nothing")).unwrap();
+        std::fs::create_dir_all(root.join("latest/guide")).unwrap();
+        std::fs::write(
+            root.join("latest/index.html"),
+            redirect_page("../2.1/index.html"),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("latest/guide/a.html"),
+            "<!DOCTYPE html>\n<html>\n  <head>\n    <meta charset=\"utf-8\">\n    \
+             <title>Redirecting</title>\n",
+        )
+        .unwrap();
+        check_alias_dir(&root.join("latest")).unwrap();
+        // A page of a build, or any other file, is refused, by name.
+        std::fs::write(
+            root.join("latest/guide/b.html"),
+            "<!DOCTYPE html><title>B</title>",
+        )
+        .unwrap();
+        let err = check_alias_dir(&root.join("latest")).unwrap_err();
+        assert!(err.contains("b.html"), "{err}");
+        std::fs::remove_file(root.join("latest/guide/b.html")).unwrap();
+        std::fs::write(root.join("latest/objects.inv"), "x").unwrap();
+        let err = check_alias_dir(&root.join("latest")).unwrap_err();
+        assert!(err.contains("objects.inv"), "{err}");
+        std::fs::write(root.join("stable"), "x").unwrap();
+        assert!(check_alias_dir(&root.join("stable")).is_err());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

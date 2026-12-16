@@ -46,10 +46,13 @@ pub fn read_list(path: &Path) -> Result<Vec<VersionEntry>, String> {
 }
 
 /// `list` as written to `versions.json`: pretty JSON, ending in a newline.
-pub fn to_json(list: &[VersionEntry]) -> String {
-    let mut text = serde_json::to_string_pretty(list).unwrap_or_else(|_| "[]".into());
+/// An error if it cannot be serialized: the build fails rather than write
+/// a list that drops the other versions.
+pub fn to_json(list: &[VersionEntry]) -> Result<String, String> {
+    let mut text = serde_json::to_string_pretty(list)
+        .map_err(|e| format!("cannot write the list of versions: {e}"))?;
     text.push('\n');
-    text
+    Ok(text)
 }
 
 /// `list` after building `version`: its entry updated in place (its
@@ -376,7 +379,7 @@ mod tests {
         let list = read_list(&path).unwrap();
         assert_eq!(list[0].rest.get("properties"), Some(&json!({"x": 1})));
         let list = update(list, "2", "2", &[]);
-        let written: serde_json::Value = serde_json::from_str(&to_json(&list)).unwrap();
+        let written: serde_json::Value = serde_json::from_str(&to_json(&list).unwrap()).unwrap();
         assert_eq!(
             written,
             json!([
