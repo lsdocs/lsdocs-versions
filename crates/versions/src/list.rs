@@ -1,5 +1,6 @@
 //! `versions.json` (mike's format) and the `versions` collection.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use lsdocs_plugin_sdk::hooks::{Collection, ProjectOutput, RunProject};
@@ -46,10 +47,13 @@ pub fn read_list(path: &Path) -> Result<Vec<VersionEntry>, String> {
 }
 
 /// `list` as written to `versions.json`: pretty JSON, ending in a newline.
-pub fn to_json(list: &[VersionEntry]) -> String {
-    let mut text = serde_json::to_string_pretty(list).unwrap_or_else(|_| "[]".into());
+/// An error if it cannot be serialized: the build fails rather than write
+/// a list that drops the other versions.
+pub fn to_json(list: &[VersionEntry]) -> Result<String, String> {
+    let mut text = serde_json::to_string_pretty(list)
+        .map_err(|e| format!("cannot write the list of versions: {e}"))?;
     text.push('\n');
-    text
+    Ok(text)
 }
 
 /// `list` after building `version`: its entry updated in place (its
@@ -210,6 +214,10 @@ pub struct Built {
     pub outer: PathBuf,
     /// The list after this build.
     pub list: Vec<VersionEntry>,
+    /// The aliases the list named before this build (of any version):
+    /// their folders are aliases by the list's own record, whatever they
+    /// hold (mike's `copy` aliases are full builds).
+    pub listed_aliases: BTreeSet<String>,
 }
 
 /// Reads the list next to this build's folder and applies this build.
@@ -229,6 +237,10 @@ pub fn built(ctx: &Context, mut depends_on: impl FnMut(String)) -> PluginResult<
     );
     let title = settings.title.clone().unwrap_or_else(|| version.clone());
     let list = read_list(&path).map_err(PluginError::new)?;
+    let listed_aliases = list
+        .iter()
+        .flat_map(|e| e.aliases.iter().cloned())
+        .collect();
     check_version_name(&list, &version).map_err(PluginError::new)?;
     let list = update(list, &version, &title, &settings.aliases);
     if let Some(entry) = list.iter().find(|e| e.version == version) {
@@ -242,6 +254,7 @@ pub fn built(ctx: &Context, mut depends_on: impl FnMut(String)) -> PluginResult<
         title,
         outer,
         list,
+        listed_aliases,
     })
 }
 
@@ -376,7 +389,7 @@ mod tests {
         let list = read_list(&path).unwrap();
         assert_eq!(list[0].rest.get("properties"), Some(&json!({"x": 1})));
         let list = update(list, "2", "2", &[]);
-        let written: serde_json::Value = serde_json::from_str(&to_json(&list)).unwrap();
+        let written: serde_json::Value = serde_json::from_str(&to_json(&list).unwrap()).unwrap();
         assert_eq!(
             written,
             json!([
