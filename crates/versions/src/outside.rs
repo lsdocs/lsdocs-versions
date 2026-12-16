@@ -1,6 +1,7 @@
 //! The files next to the version folders: `versions.json`, a folder of
 //! redirect pages per alias, and the default version's `index.html`.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use lsdocs_plugin_sdk::hooks::{ProjectOutput, RunProject};
@@ -113,17 +114,38 @@ pub fn check_alias_dirs(built: &Built) -> Result<(), String> {
     Ok(())
 }
 
-/// Removes what is at `dir`, an alias folder this plugin writes again: a
-/// symlink (mike's alias) is unlinked, never followed; a folder is
-/// deleted; nothing there is fine.
-pub fn remove_alias_dir(dir: &Path) -> std::io::Result<()> {
+/// Readies `dir`, an alias folder this plugin writes again, for the files
+/// `keep` (paths relative to it): a symlink (mike's alias) is unlinked,
+/// never followed, as writing through it would change another version's
+/// files; in a folder, only the files the build will not write again
+/// are removed (and the folders they leave empty), so a build that fails
+/// before writing leaves the alias's pages in place; nothing there is
+/// fine.
+pub fn prune_alias_dir(dir: &Path, keep: &BTreeSet<String>) -> std::io::Result<()> {
+    fn prune(dir: &Path, prefix: &str, keep: &BTreeSet<String>) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let relative = format!("{prefix}{name}");
+            let path = entry.path();
+            if std::fs::symlink_metadata(&path)?.is_dir() {
+                prune(&path, &format!("{relative}/"), keep)?;
+                if std::fs::read_dir(&path)?.next().is_none() {
+                    std::fs::remove_dir(&path)?;
+                }
+            } else if !keep.contains(&relative) {
+                std::fs::remove_file(&path)?;
+            }
+        }
+        Ok(())
+    }
     let meta = match std::fs::symlink_metadata(dir) {
         Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
     if meta.is_dir() {
-        std::fs::remove_dir_all(dir)
+        prune(dir, "", keep)
     } else {
         // A symlink (to a folder or not) or a file. A symlink to a folder
         // on Windows is removed as a directory.
@@ -176,7 +198,7 @@ pub fn files_for(
 }
 
 /// The `files` hook: writes the files next to the version folders, after
-/// removing the alias folders it writes again.
+/// clearing the alias folders it writes again of what it will not write.
 pub(crate) struct Files;
 
 impl RunProject for Files {
@@ -195,9 +217,14 @@ impl RunProject for Files {
         check_alias_dirs(&built).map_err(PluginError::new)?;
         for alias in &built.settings.aliases {
             let dir = built.outer.join(alias);
-            remove_alias_dir(&dir).map_err(|e| {
+            let prefix = format!("{alias}/");
+            let keep: BTreeSet<String> = files
+                .iter()
+                .filter_map(|f| f.path.strip_prefix(&prefix).map(str::to_owned))
+                .collect();
+            prune_alias_dir(&dir, &keep).map_err(|e| {
                 PluginError::new(format!(
-                    "cannot remove the alias folder {}: {e}",
+                    "cannot clear the alias folder {}: {e}",
                     dir.display()
                 ))
             })?;
@@ -285,7 +312,7 @@ mod tests {
         std::fs::create_dir_all(root.join("2.1")).unwrap();
         std::fs::write(root.join("2.1/index.html"), "kept").unwrap();
         std::os::unix::fs::symlink(root.join("2.1"), root.join("latest")).unwrap();
-        remove_alias_dir(&root.join("latest")).unwrap();
+        prune_alias_dir(&root.join("latest"), &BTreeSet::new()).unwrap();
         assert!(std::fs::symlink_metadata(root.join("latest")).is_err());
         assert_eq!(
             std::fs::read_to_string(root.join("2.1/index.html")).unwrap(),
@@ -293,9 +320,31 @@ mod tests {
         );
         std::fs::create_dir_all(root.join("stable/x")).unwrap();
         std::fs::write(root.join("stable/x/a.html"), "old").unwrap();
-        remove_alias_dir(&root.join("stable")).unwrap();
-        assert!(!root.join("stable").exists());
-        remove_alias_dir(&root.join("nothing")).unwrap();
+        prune_alias_dir(&root.join("stable"), &BTreeSet::new()).unwrap();
+        assert!(!root.join("stable/x").exists());
+        prune_alias_dir(&root.join("nothing"), &BTreeSet::new()).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn pruning_keeps_the_pages_written_again() {
+        let root =
+            std::env::temp_dir().join(format!("lsdocs-versions-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("latest/old")).unwrap();
+        std::fs::create_dir_all(root.join("latest/guide")).unwrap();
+        for page in ["index.html", "old/gone.html", "guide/a.html"] {
+            std::fs::write(root.join("latest").join(page), "old").unwrap();
+        }
+        let keep: BTreeSet<String> = ["index.html", "guide/a.html", "guide/new.html"]
+            .map(String::from)
+            .into();
+        prune_alias_dir(&root.join("latest"), &keep).unwrap();
+        // Pages written again stay until they are; the rest go, with the
+        // folders they leave empty.
+        assert!(root.join("latest/index.html").exists());
+        assert!(root.join("latest/guide/a.html").exists());
+        assert!(!root.join("latest/old").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

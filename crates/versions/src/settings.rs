@@ -59,6 +59,9 @@ fn segment_problem(value: &str) -> Option<&'static str> {
         Some("contains `/`, `\\` or `:`")
     } else if value.chars().any(char::is_control) {
         Some("contains a control character")
+    } else if value.contains(['#', '?', '%']) || value.chars().any(char::is_whitespace) {
+        // They would break the URLs of the redirect pages and the picker.
+        Some("contains `#`, `?`, `%` or whitespace, which URLs would need encoded")
     } else {
         None
     }
@@ -127,6 +130,10 @@ mod tests {
             Some("1/2"),
             Some("a\\b"),
             Some("c:"),
+            Some("2.1 beta"),
+            Some("rc#1"),
+            Some("a?b"),
+            Some("50%"),
         ] {
             let err = version(&setup(bad)).unwrap_err();
             assert!(err.contains("[project] version"), "{bad:?}: {err}");
@@ -146,6 +153,8 @@ mod tests {
         assert!(check_aliases("2.1", &["2.1".into()]).is_err());
         assert!(check_aliases("2.1", &["a/b".into()]).is_err());
         assert!(check_aliases("2.1", &["..".into()]).is_err());
+        assert!(check_aliases("2.1", &["rc#1".into()]).is_err());
+        assert!(check_aliases("2.1", &["next beta".into()]).is_err());
     }
 
     #[test]
