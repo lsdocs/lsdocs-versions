@@ -1,5 +1,6 @@
 //! `versions.json` (mike's format) and the `versions` collection.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use lsdocs_plugin_sdk::hooks::{Collection, ProjectOutput, RunProject};
@@ -213,6 +214,10 @@ pub struct Built {
     pub outer: PathBuf,
     /// The list after this build.
     pub list: Vec<VersionEntry>,
+    /// The aliases the list named before this build (of any version):
+    /// their folders are aliases by the list's own record, whatever they
+    /// hold (mike's `copy` aliases are full builds).
+    pub listed_aliases: BTreeSet<String>,
 }
 
 /// Reads the list next to this build's folder and applies this build.
@@ -232,6 +237,10 @@ pub fn built(ctx: &Context, mut depends_on: impl FnMut(String)) -> PluginResult<
     );
     let title = settings.title.clone().unwrap_or_else(|| version.clone());
     let list = read_list(&path).map_err(PluginError::new)?;
+    let listed_aliases = list
+        .iter()
+        .flat_map(|e| e.aliases.iter().cloned())
+        .collect();
     check_version_name(&list, &version).map_err(PluginError::new)?;
     let list = update(list, &version, &title, &settings.aliases);
     if let Some(entry) = list.iter().find(|e| e.version == version) {
@@ -245,6 +254,7 @@ pub fn built(ctx: &Context, mut depends_on: impl FnMut(String)) -> PluginResult<
         title,
         outer,
         list,
+        listed_aliases,
     })
 }
 

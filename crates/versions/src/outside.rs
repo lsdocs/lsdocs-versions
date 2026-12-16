@@ -99,6 +99,20 @@ pub fn check_alias_dir(dir: &Path) -> Result<(), String> {
     }
 }
 
+/// Checks, before any is removed, the folders of `built`'s aliases
+/// that the list did not name as aliases before this build (with
+/// [`check_alias_dir`]): a folder the list names is an alias by its own
+/// record, and is replaced whatever it holds, as mike replaces it (a
+/// `copy` alias is a full build).
+pub fn check_alias_dirs(built: &Built) -> Result<(), String> {
+    for alias in &built.settings.aliases {
+        if !built.listed_aliases.contains(alias) {
+            check_alias_dir(&built.outer.join(alias))?;
+        }
+    }
+    Ok(())
+}
+
 /// Removes what is at `dir`, an alias folder this plugin writes again: a
 /// symlink (mike's alias) is unlinked, never followed; a folder is
 /// deleted; nothing there is fine.
@@ -178,10 +192,7 @@ impl RunProject for Files {
             .map(|e| e.value.path.clone())
             .collect();
         let (files, diagnostics) = files_for(&built, &pages).map_err(PluginError::new)?;
-        // Every folder is checked before any is removed.
-        for alias in &built.settings.aliases {
-            check_alias_dir(&built.outer.join(alias)).map_err(PluginError::new)?;
-        }
+        check_alias_dirs(&built).map_err(PluginError::new)?;
         for alias in &built.settings.aliases {
             let dir = built.outer.join(alias);
             remove_alias_dir(&dir).map_err(|e| {
@@ -233,6 +244,7 @@ mod tests {
             title: "2.1".into(),
             outer: std::path::PathBuf::new(),
             list,
+            listed_aliases: Default::default(),
         }
     }
 
@@ -284,6 +296,29 @@ mod tests {
         remove_alias_dir(&root.join("stable")).unwrap();
         assert!(!root.join("stable").exists());
         remove_alias_dir(&root.join("nothing")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_listed_alias_is_replaced_whatever_it_holds() {
+        let root =
+            std::env::temp_dir().join(format!("lsdocs-versions-listed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // A full build in `latest/`, as mike's `copy` alias makes.
+        std::fs::create_dir_all(root.join("latest")).unwrap();
+        std::fs::write(
+            root.join("latest/index.html"),
+            "<!DOCTYPE html><title>Home</title>",
+        )
+        .unwrap();
+        let mut built = built(&["latest"], false, &["2.0"]);
+        built.outer.clone_from(&root);
+        // Not named by the list: an unlisted build, refused.
+        let err = check_alias_dirs(&built).unwrap_err();
+        assert!(err.contains("index.html"), "{err}");
+        // Named as an alias (of any version) before this build: replaced.
+        built.listed_aliases.insert("latest".into());
+        check_alias_dirs(&built).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }
 
