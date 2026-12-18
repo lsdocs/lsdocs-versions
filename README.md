@@ -58,6 +58,23 @@ The version and each alias must be one folder name (not empty, `.` or
 version may not be another version's alias, and a version's folder may
 not be a symlink (mike's alias).
 
+## The executable
+
+lsdocs has the plugin built in. The `lsdocs-versions` executable is the
+same plugin on its own, for a version other than the one built into
+lsdocs: install it with `cargo binstall lsdocs-versions`,
+`pip install lsdocs-versions` or `npm install -g @lsdocs/versions`, then
+use it in place of the built-in with
+
+```toml
+[[plugins]]
+name = "versions"
+command = ["lsdocs-versions", "run-plugin"]
+```
+
+It has no commands of its own; `--version` prints the plugin's version
+and protocol version.
+
 ## Known limitations
 
 - Aliases only get redirect pages for HTML pages: other files (a PDF
