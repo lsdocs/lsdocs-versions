@@ -33,7 +33,9 @@ pub fn plugin() -> Plugin {
             list::Collect,
         )
         .hook(
+            // The version folders are a website's.
             Hook::project("files", Stage::Index)
+                .formats(&["html"])
                 .reads(&PAGES)
                 .writes(&FILES),
             outside::Files,
@@ -96,6 +98,7 @@ mod tests {
         assert_eq!(hooks[0]["stage"], "generate");
         assert_eq!(hooks[0]["priority"], 100);
         assert_eq!(hooks[1]["stage"], "index");
+        assert_eq!(hooks[1]["formats"], serde_json::json!(["html"]));
     }
 
     #[test]
